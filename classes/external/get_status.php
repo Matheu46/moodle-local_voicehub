@@ -16,6 +16,7 @@
 
 namespace local_voicehub\external;
 
+use context;
 use context_system;
 use core_external\external_api;
 use core_external\external_function_parameters;
@@ -37,21 +38,29 @@ class get_status extends external_api {
      * @return external_function_parameters
      */
     public static function execute_parameters(): external_function_parameters {
-        return new external_function_parameters([]);
+        return new external_function_parameters([
+            'contextid' => new external_value(PARAM_INT, 'Optional context ID to check availability in.', VALUE_DEFAULT, 0),
+        ]);
     }
 
     /**
      * Return VoiceHub STT availability and configured limits.
      *
+     * @param int $contextid Optional context ID (defaults to system context).
      * @return array{sttavailable: bool, maxduration: int, maxbytes: int}
      */
-    public static function execute(): array {
-        self::validate_parameters(self::execute_parameters(), []);
+    public static function execute(int $contextid = 0): array {
+        $params = self::validate_parameters(self::execute_parameters(), [
+            'contextid' => $contextid,
+        ]);
 
-        $syscontext = context_system::instance();
-        self::validate_context($syscontext);
+        $targetcontext = $params['contextid'] > 0
+            ? context::instance_by_id($params['contextid'], MUST_EXIST)
+            : context_system::instance();
 
-        $available = manager::is_stt_available($syscontext);
+        self::validate_context($targetcontext);
+
+        $available = manager::is_stt_available($targetcontext);
         $limits = manager::get_stt_limits();
 
         return [

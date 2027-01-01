@@ -16,13 +16,17 @@
 
 namespace local_voicehub;
 
+use context_course;
 use core_privacy\local\metadata\collection;
 use local_voicehub\contracts\stt_provider;
 use local_voicehub\dto\transcription_request;
 use local_voicehub\dto\transcription_result;
 use local_voicehub\external\get_status;
+use local_voicehub\external\transcribe;
 use local_voicehub\privacy\provider as privacy_provider;
 use moodle_exception;
+use require_login_exception;
+use required_capability_exception;
 
 /**
  * Unit tests for VoiceHub manager, external status service, rate limiter, and privacy provider.
@@ -32,6 +36,8 @@ use moodle_exception;
  * @license     https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers      \local_voicehub\manager
  * @covers      \local_voicehub\external\get_status
+ * @covers      \local_voicehub\external\transcribe
+ * @covers      \local_voicehub\local\rate_limiter
  * @covers      \local_voicehub\privacy\provider
  */
 final class manager_and_external_test extends \advanced_testcase {
@@ -106,6 +112,97 @@ final class manager_and_external_test extends \advanced_testcase {
         // Third request within the same minute must hit the rate limit.
         $this->expectException(moodle_exception::class);
         manager::transcribe($request, null, null, $mockprovider);
+    }
+
+    /**
+     * Test capability checks respect the passed course context.
+     */
+    public function test_capability_respects_course_context(): void {
+        $this->resetAfterTest(true);
+
+        $course = $this->getDataGenerator()->create_course();
+        $user = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($user->id, $course->id, 'student');
+        $coursecontext = context_course::instance($course->id);
+
+        set_config('stt_enabled', 1, 'local_voicehub');
+        set_config('stt_endpoint', 'https://stt.example.com/v1/audio/transcriptions', 'local_voicehub');
+
+        $this->setUser($user);
+        $this->assertTrue(manager::is_stt_available($coursecontext));
+
+        // Prohibit transcription for students in this specific course.
+        $studentrole = $this->getDataGenerator()->create_role();
+        $this->getDataGenerator()->role_assign($studentrole, $user->id, $coursecontext->id);
+        assign_capability('local/voicehub:transcribe', CAP_PROHIBIT, $studentrole, $coursecontext->id, true);
+
+        $this->assertFalse(manager::is_stt_available($coursecontext));
+        $this->assertTrue(manager::is_stt_available());
+
+        $status = get_status::execute($coursecontext->id);
+        $this->assertFalse($status['sttavailable']);
+
+        $mockprovider = $this->createMock(stt_provider::class);
+        $mockprovider->method('is_configured')->willReturn(true);
+        $request = new transcription_request('audio-bytes', 'audio/webm', 'webm');
+
+        $this->expectException(required_capability_exception::class);
+        manager::transcribe($request, $coursecontext, null, $mockprovider);
+    }
+
+    /**
+     * Test external transcribe validates access to the requested contextid.
+     */
+    public function test_external_transcribe_validates_context(): void {
+        $this->resetAfterTest(true);
+
+        $course = $this->getDataGenerator()->create_course();
+        $user = $this->getDataGenerator()->create_user();
+        $coursecontext = context_course::instance($course->id);
+
+        set_config('stt_enabled', 1, 'local_voicehub');
+        set_config('stt_endpoint', 'https://stt.example.com/v1/audio/transcriptions', 'local_voicehub');
+
+        // User is not enrolled in the course, so validate_context must reject it.
+        $this->setUser($user);
+        $this->expectException(require_login_exception::class);
+        transcribe::execute(base64_encode('audio-bytes'), 'audio/webm', '', $coursecontext->id);
+    }
+
+    /**
+     * Test unconfigured provider does not consume a user's rate limit slot.
+     */
+    public function test_unconfigured_provider_does_not_consume_rate_limit(): void {
+        $this->resetAfterTest(true);
+
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        set_config('stt_enabled', 1, 'local_voicehub');
+        set_config('rate_limit_per_minute', 1, 'local_voicehub');
+
+        $unconfigured = $this->createMock(stt_provider::class);
+        $unconfigured->method('is_configured')->willReturn(false);
+
+        $request = new transcription_request('audio-bytes', 'audio/webm', 'webm');
+
+        try {
+            manager::transcribe($request, null, null, $unconfigured);
+            $this->fail('Expected moodle_exception for unconfigured provider.');
+        } catch (moodle_exception $e) {
+            $this->assertSame('error:provider_not_configured', $e->errorcode);
+        }
+
+        // The single rate limit slot must still be available for a configured provider.
+        $configured = $this->createMock(stt_provider::class);
+        $configured->method('is_configured')->willReturn(true);
+        $configured->method('get_name')->willReturn('mock_stt');
+        $configured->method('transcribe')->willReturn(
+            new transcription_result('Recovered', 'mock_stt', 'en')
+        );
+
+        $result = manager::transcribe($request, null, null, $configured);
+        $this->assertSame('Recovered', $result->text);
     }
 
     /**

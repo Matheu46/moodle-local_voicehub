@@ -65,20 +65,15 @@ class transcribe extends external_api {
             'contextid' => $contextid,
         ]);
 
-        $syscontext = context_system::instance();
-        self::validate_context($syscontext);
+        $targetcontext = $params['contextid'] > 0
+            ? context::instance_by_id($params['contextid'], MUST_EXIST)
+            : context_system::instance();
+
+        self::validate_context($targetcontext);
         if (isguestuser()) {
             throw new \require_login_exception('Guests cannot use VoiceHub');
         }
-        require_capability('local/voicehub:transcribe', $syscontext);
-
-        $eventcontext = $syscontext;
-        if ($params['contextid'] > 0) {
-            $candidate = context::instance_by_id($params['contextid'], IGNORE_MISSING);
-            if ($candidate) {
-                $eventcontext = $candidate;
-            }
-        }
+        require_capability('local/voicehub:transcribe', $targetcontext);
 
         $limits = manager::get_stt_limits();
         $normalised = audio_validator::validate_mimetype($params['mimetype']);
@@ -96,7 +91,7 @@ class transcribe extends external_api {
             language: $params['language'],
         );
 
-        $result = manager::transcribe($request, $eventcontext);
+        $result = manager::transcribe($request, $targetcontext);
 
         return [
             'text' => $result->text,

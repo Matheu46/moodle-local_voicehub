@@ -57,7 +57,7 @@ final class manager {
             return false;
         }
 
-        $syscontext = context_system::instance();
+        $targetcontext = $context ?? context_system::instance();
         $targetuser = $userid;
         if ($targetuser === null) {
             if (!isloggedin() || isguestuser()) {
@@ -67,7 +67,7 @@ final class manager {
             return false;
         }
 
-        return has_capability('local/voicehub:transcribe', $syscontext, $targetuser);
+        return has_capability('local/voicehub:transcribe', $targetcontext, $targetuser);
     }
 
     /**
@@ -126,8 +126,7 @@ final class manager {
     ): transcription_result {
         global $USER;
 
-        $syscontext = context_system::instance();
-        $eventcontext = $context ?? $syscontext;
+        $targetcontext = $context ?? context_system::instance();
         $targetuserid = $userid ?? (int) $USER->id;
 
         if (!self::is_stt_enabled()) {
@@ -138,7 +137,12 @@ final class manager {
             throw new \require_login_exception('Guests cannot use VoiceHub');
         }
 
-        require_capability('local/voicehub:transcribe', $syscontext, $targetuserid);
+        require_capability('local/voicehub:transcribe', $targetcontext, $targetuserid);
+
+        $driver = $provider ?? self::get_stt_provider();
+        if (!$driver->is_configured()) {
+            throw new moodle_exception('error:provider_not_configured', 'local_voicehub');
+        }
 
         $limits = self::get_stt_limits();
         $normalised = audio_validator::validate_mimetype($request->mimetype);
@@ -146,11 +150,6 @@ final class manager {
 
         $ratelimit = (int) get_config('local_voicehub', 'rate_limit_per_minute');
         rate_limiter::consume($targetuserid, 'stt', $ratelimit);
-
-        $driver = $provider ?? self::get_stt_provider();
-        if (!$driver->is_configured()) {
-            throw new moodle_exception('error:provider_not_configured', 'local_voicehub');
-        }
 
         $cleanrequest = new transcription_request(
             audiodata: $request->audiodata,
@@ -163,7 +162,7 @@ final class manager {
         $result = $driver->transcribe($cleanrequest);
 
         $event = audio_transcribed::create([
-            'context' => $eventcontext,
+            'context' => $targetcontext,
             'userid' => $targetuserid,
             'other' => [
                 'provider' => $result->provider,

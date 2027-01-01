@@ -17,16 +17,20 @@
 namespace local_voicehub\local;
 
 use cache;
+use core\lock\lock_config;
 use moodle_exception;
 
 /**
- * Simple per-user per-minute rate limiter backed by Moodle MUC cache.
+ * Simple per-user per-minute rate limiter backed by Moodle MUC cache and lock API.
  *
  * @package     local_voicehub
  * @copyright   2026 Matheus Mathias
  * @license     https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class rate_limiter {
+    /** @var int Timeout in seconds when acquiring a per-bucket lock. */
+    private const LOCK_TIMEOUT = 5;
+
     /**
      * Check and consume one request slot for the given user and action.
      *
@@ -45,13 +49,23 @@ class rate_limiter {
         $minute = (int) floor($timestamp / 60);
         $key = $action . '_' . $userid . '_' . $minute;
 
-        $cache = cache::make('local_voicehub', 'ratelimit');
-        $count = (int) $cache->get($key);
-
-        if ($count >= $limitperminute) {
+        $lockfactory = lock_config::get_lock_factory('local_voicehub_ratelimit');
+        $lock = $lockfactory->get_lock($key, self::LOCK_TIMEOUT);
+        if (!$lock) {
             throw new moodle_exception('error:rate_limit_exceeded', 'local_voicehub');
         }
 
-        $cache->set($key, $count + 1);
+        try {
+            $cache = cache::make('local_voicehub', 'ratelimit');
+            $count = (int) $cache->get($key);
+
+            if ($count >= $limitperminute) {
+                throw new moodle_exception('error:rate_limit_exceeded', 'local_voicehub');
+            }
+
+            $cache->set($key, $count + 1);
+        } finally {
+            $lock->release();
+        }
     }
 }

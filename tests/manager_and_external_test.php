@@ -17,7 +17,9 @@
 namespace local_voicehub;
 
 use context_course;
+use context_system;
 use core_privacy\local\metadata\collection;
+use core_privacy\local\request\userlist;
 use local_voicehub\contracts\stt_provider;
 use local_voicehub\dto\transcription_request;
 use local_voicehub\dto\transcription_result;
@@ -206,14 +208,24 @@ final class manager_and_external_test extends \advanced_testcase {
     }
 
     /**
-     * Test Privacy API declares external location link for STT provider.
+     * Test Privacy API declares external location link and implements request/userlist contracts.
      */
     public function test_privacy_provider_metadata(): void {
+        $this->resetAfterTest(true);
+
         $collection = new collection('local_voicehub');
         $collection = privacy_provider::get_metadata($collection);
         $items = $collection->get_collection();
 
         $this->assertCount(1, $items);
         $this->assertSame('stt_provider', $items[0]->get_name());
+
+        $user = $this->getDataGenerator()->create_user();
+        $contextlist = privacy_provider::get_contexts_for_userid((int) $user->id);
+        $this->assertEmpty($contextlist->get_contextids());
+
+        $userlist = new userlist(context_system::instance(), 'local_voicehub');
+        privacy_provider::get_users_in_context($userlist);
+        $this->assertEmpty($userlist->get_userids());
     }
 }

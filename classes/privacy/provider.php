@@ -16,7 +16,12 @@
 
 namespace local_voicehub\privacy;
 
+use context;
 use core_privacy\local\metadata\collection;
+use core_privacy\local\request\approved_contextlist;
+use core_privacy\local\request\approved_userlist;
+use core_privacy\local\request\contextlist;
+use core_privacy\local\request\userlist;
 
 /**
  * Privacy API provider for local_voicehub.
@@ -32,13 +37,15 @@ use core_privacy\local\metadata\collection;
  */
 class provider implements
     \core_privacy\local\metadata\provider,
-    \core_privacy\local\request\data_provider {
+    \core_privacy\local\request\core_userlist_provider,
+    \core_privacy\local\request\plugin\provider {
     /**
      * Return metadata about external data transmissions performed by VoiceHub.
      *
      * @param collection $collection Metadata collection.
      * @return collection
      */
+    #[\Override]
     public static function get_metadata(collection $collection): collection {
         $collection->add_external_location_link(
             'stt_provider',
@@ -50,5 +57,68 @@ class provider implements
         );
 
         return $collection;
+    }
+
+    /**
+     * Get the list of contexts that contain user information for the specified user.
+     *
+     * VoiceHub does not store personal data locally in Moodle.
+     *
+     * @param int $userid The user to search.
+     * @return contextlist
+     */
+    #[\Override]
+    public static function get_contexts_for_userid(int $userid): contextlist {
+        return new contextlist();
+    }
+
+    /**
+     * Get the list of users who have data within a context.
+     *
+     * @param userlist $userlist The userlist containing the list of users who have data in this context/plugin combination.
+     */
+    #[\Override]
+    public static function get_users_in_context(userlist $userlist): void {
+        // VoiceHub does not store personal data locally in Moodle.
+    }
+
+    /**
+     * Export all user data for the specified user, in the specified contexts.
+     *
+     * @param approved_contextlist $contextlist The approved contexts to export information for.
+     */
+    #[\Override]
+    public static function export_user_data(approved_contextlist $contextlist): void {
+        // VoiceHub does not store personal data locally in Moodle.
+    }
+
+    /**
+     * Delete all data for all users in the specified context.
+     *
+     * @param context $context The specific context to delete data for.
+     */
+    #[\Override]
+    public static function delete_data_for_all_users_in_context(context $context): void {
+        // VoiceHub does not store personal data locally in Moodle.
+    }
+
+    /**
+     * Delete all user data for the specified user, in the specified contexts.
+     *
+     * @param approved_contextlist $contextlist The approved contexts and user information to delete information for.
+     */
+    #[\Override]
+    public static function delete_data_for_user(approved_contextlist $contextlist): void {
+        // VoiceHub does not store personal data locally in Moodle.
+    }
+
+    /**
+     * Delete multiple users within a single context.
+     *
+     * @param approved_userlist $userlist The approved context and user information to delete information for.
+     */
+    #[\Override]
+    public static function delete_data_for_users(approved_userlist $userlist): void {
+        // VoiceHub does not store personal data locally in Moodle.
     }
 }

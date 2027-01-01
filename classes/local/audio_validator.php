@@ -1,0 +1,140 @@
+<?php
+// This file is part of Moodle - https://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
+
+namespace local_voicehub\local;
+
+use moodle_exception;
+
+/**
+ * Validates and normalises incoming audio payloads for transcription.
+ *
+ * @package     local_voicehub
+ * @copyright   2026 Matheus Mathias
+ * @license     https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class audio_validator {
+    /** @var array<string, string> Allowed audio MIME types mapped to file extensions. */
+    public const ALLOWED_MIMETYPES = [
+        'audio/webm' => 'webm',
+        'audio/ogg' => 'ogg',
+        'audio/mp4' => 'm4a',
+        'audio/x-m4a' => 'm4a',
+        'audio/mpeg' => 'mp3',
+        'audio/wav' => 'wav',
+        'audio/x-wav' => 'wav',
+        'audio/flac' => 'flac',
+    ];
+
+    /**
+     * Normalise and validate a MIME type string (stripping codec parameters).
+     *
+     * @param string $mimetype Raw MIME type (e.g. "audio/webm;codecs=opus").
+     * @return array{mimetype: string, extension: string}
+     * @throws moodle_exception If the MIME type is not allowed.
+     */
+    public static function validate_mimetype(string $mimetype): array {
+        $parts = explode(';', trim($mimetype));
+        $base = strtolower(trim($parts[0] ?? ''));
+
+        if (!isset(self::ALLOWED_MIMETYPES[$base])) {
+            throw new moodle_exception('error:invalid_mimetype', 'local_voicehub', '', $base);
+        }
+
+        return [
+            'mimetype' => $base,
+            'extension' => self::ALLOWED_MIMETYPES[$base],
+        ];
+    }
+
+    /**
+     * Decode base64 audio data and verify it is non-empty and within the byte limit.
+     *
+     * @param string $base64 Base64-encoded audio (optionally prefixed with a data URI).
+     * @param int $maxbytes Maximum allowed decoded size in bytes.
+     * @return string Decoded binary audio content.
+     * @throws moodle_exception If decoding fails, audio is empty, or size exceeds limit.
+     */
+    public static function decode_base64(string $base64, int $maxbytes): string {
+        $trimmed = trim($base64);
+        if (str_starts_with($trimmed, 'data:')) {
+            $comma = strpos($trimmed, ',');
+            if ($comma === false) {
+                throw new moodle_exception('error:invalid_audio', 'local_voicehub');
+            }
+            $trimmed = substr($trimmed, $comma + 1);
+        }
+
+        if ($trimmed === '') {
+            throw new moodle_exception('error:empty_audio', 'local_voicehub');
+        }
+
+        // Fast upper-bound check before allocating decoded bytes.
+        $maxbase64length = (int) ceil($maxbytes * 4 / 3) + 16;
+        if (strlen($trimmed) > $maxbase64length) {
+            throw new moodle_exception('error:audio_too_large', 'local_voicehub');
+        }
+
+        $binary = base64_decode($trimmed, true);
+        if ($binary === false || $binary === '') {
+            throw new moodle_exception('error:invalid_audio', 'local_voicehub');
+        }
+
+        if (strlen($binary) > $maxbytes) {
+            throw new moodle_exception('error:audio_too_large', 'local_voicehub');
+        }
+
+        return $binary;
+    }
+
+    /**
+     * Validate raw binary audio size.
+     *
+     * @param string $binary Raw binary audio data.
+     * @param int $maxbytes Maximum allowed size in bytes.
+     * @throws moodle_exception If empty or over limit.
+     */
+    public static function validate_binary(string $binary, int $maxbytes): void {
+        $length = strlen($binary);
+        if ($length === 0) {
+            throw new moodle_exception('error:empty_audio', 'local_voicehub');
+        }
+        if ($length > $maxbytes) {
+            throw new moodle_exception('error:audio_too_large', 'local_voicehub');
+        }
+    }
+
+    /**
+     * Normalise a language code to a short ISO-639-1 code suitable for STT providers.
+     *
+     * @param string $language Raw language code (e.g. "pt_br", "en-US", "pt").
+     * @return string Normalised 2-letter code or empty string if invalid.
+     */
+    public static function normalise_language(string $language): string {
+        $clean = strtolower(trim($language));
+        if ($clean === '') {
+            return '';
+        }
+
+        $parts = preg_split('/[-_]/', $clean);
+        $primary = $parts[0] ?? '';
+
+        if (!preg_match('/^[a-z]{2,3}$/', $primary)) {
+            return '';
+        }
+
+        return $primary;
+    }
+}

@@ -46,17 +46,25 @@ if ($runtest && confirm_sesskey()) {
         $resulttype = \core\output\notification::NOTIFY_WARNING;
     } else {
         try {
-            // Generate a tiny 0.5-second silent 16kHz mono 16-bit PCM WAV sample.
+            // Generate a short 0.5-second 16kHz mono 16-bit PCM WAV test tone (440 Hz, low amplitude)
+            // so servers with voice activity detection (VAD) do not reject pure all-zero silence.
             $samplerate = 16000;
             $numsamples = 8000;
             $datasize = $numsamples * 2;
+            $pcm = '';
+            $amplitude = 2500;
+            $omega = 2 * M_PI * 440 / $samplerate;
+            for ($i = 0; $i < $numsamples; $i++) {
+                $sample = (int) round($amplitude * sin($omega * $i));
+                $pcm .= pack('v', $sample & 0xFFFF);
+            }
             $wav = 'RIFF'
                 . pack('V', 36 + $datasize)
                 . 'WAVEfmt '
                 . pack('VvvVVvv', 16, 1, 1, $samplerate, $samplerate * 2, 2, 16)
                 . 'data'
                 . pack('V', $datasize)
-                . str_repeat("\0", $datasize);
+                . $pcm;
 
             $request = new \local_voicehub\dto\transcription_request(
                 audiodata: $wav,
@@ -64,11 +72,21 @@ if ($runtest && confirm_sesskey()) {
                 extension: 'wav',
             );
 
+            $started = microtime(true);
             $result = $provider->transcribe($request);
-            $resultmessage = get_string('testconnection:success', 'local_voicehub', $result->provider);
+            $elapsedms = (int) round((microtime(true) - $started) * 1000);
+
+            $resultmessage = get_string('testconnection:success', 'local_voicehub', (object) [
+                'provider' => $result->provider,
+                'ms' => $elapsedms,
+            ]);
             $resulttype = \core\output\notification::NOTIFY_SUCCESS;
         } catch (Throwable $e) {
-            $resultmessage = get_string('testconnection:failed', 'local_voicehub', $e->getMessage());
+            $errortext = $e->getMessage();
+            if ($e instanceof moodle_exception && !empty($e->debuginfo)) {
+                $errortext .= ' (' . s($e->debuginfo) . ')';
+            }
+            $resultmessage = get_string('testconnection:failed', 'local_voicehub', $errortext);
             $resulttype = \core\output\notification::NOTIFY_ERROR;
         }
     }

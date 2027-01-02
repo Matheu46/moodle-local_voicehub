@@ -93,14 +93,14 @@ final class openai_compatible_stt_test extends \advanced_testcase {
     }
 
     /**
-     * Test HTTP error status raises moodle_exception.
+     * Test HTTP error status raises moodle_exception and attaches provider detail in debuginfo.
      */
     public function test_transcribe_http_error(): void {
         $this->resetAfterTest(true);
 
         $mockclient = $this->createMock(http_client::class);
         $mockclient->method('post_multipart')->willReturn([
-            'body' => '{"error":"unauthorized"}',
+            'body' => '{"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}',
             'status' => 401,
             'error' => '',
             'errno' => 0,
@@ -111,8 +111,35 @@ final class openai_compatible_stt_test extends \advanced_testcase {
         ]);
 
         $request = new transcription_request('bytes', 'audio/webm', 'webm');
-        $this->expectException(moodle_exception::class);
-        $provider->transcribe($request);
+        try {
+            $provider->transcribe($request);
+            $this->fail('Expected moodle_exception for HTTP 401.');
+        } catch (moodle_exception $e) {
+            $this->assertSame('error:provider_http_error', $e->errorcode);
+            $this->assertSame('Incorrect API key provided', $e->debuginfo);
+        }
+    }
+
+    /**
+     * Test extract_error_detail handles OpenAI, FastAPI, plain text, and skips HTML pages.
+     */
+    public function test_extract_error_detail(): void {
+        $this->assertSame(
+            'Model not found',
+            openai_compatible_stt::extract_error_detail('{"detail":"Model not found"}')
+        );
+        $this->assertSame(
+            'unauthorized',
+            openai_compatible_stt::extract_error_detail('{"error":"unauthorized"}')
+        );
+        $this->assertSame(
+            'Bad gateway upstream',
+            openai_compatible_stt::extract_error_detail('Bad gateway upstream')
+        );
+        $this->assertSame(
+            '',
+            openai_compatible_stt::extract_error_detail('<html><body><h1>502 Bad Gateway</h1></body></html>')
+        );
     }
 
     /**

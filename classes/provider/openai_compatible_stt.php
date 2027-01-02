@@ -160,12 +160,26 @@ class openai_compatible_stt implements stt_provider {
             }
 
             if ($response['status'] < 200 || $response['status'] >= 300) {
-                throw new moodle_exception('error:provider_http_error', 'local_voicehub', '', (string) $response['status']);
+                $detail = self::extract_error_detail($response['body']);
+                throw new moodle_exception(
+                    'error:provider_http_error',
+                    'local_voicehub',
+                    '',
+                    (string) $response['status'],
+                    $detail !== '' ? $detail : null
+                );
             }
 
             $decoded = json_decode($response['body'], true);
             if (!is_array($decoded) || !array_key_exists('text', $decoded) || !is_string($decoded['text'])) {
-                throw new moodle_exception('error:invalid_provider_response', 'local_voicehub');
+                $detail = self::extract_error_detail($response['body']);
+                throw new moodle_exception(
+                    'error:invalid_provider_response',
+                    'local_voicehub',
+                    '',
+                    null,
+                    $detail !== '' ? $detail : null
+                );
             }
 
             $detectedlang = is_string($decoded['language'] ?? null) ? $decoded['language'] : $language;
@@ -180,6 +194,50 @@ class openai_compatible_stt implements stt_provider {
                 @unlink($filepath);
             }
         }
+    }
+
+    /**
+     * Extract a short, sanitised diagnostic message from a provider error response body.
+     *
+     * Supports common OpenAI-compatible and FastAPI error payload shapes without
+     * exposing raw HTML pages or oversized payloads.
+     *
+     * @param string $body Raw HTTP response body.
+     * @return string Concise diagnostic message, or empty string if none could be extracted.
+     */
+    public static function extract_error_detail(string $body): string {
+        $trimmed = trim($body);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        $candidate = '';
+        $decoded = json_decode($trimmed, true);
+        if (is_array($decoded)) {
+            if (isset($decoded['error']['message']) && is_string($decoded['error']['message'])) {
+                $candidate = $decoded['error']['message'];
+            } else if (isset($decoded['error']) && is_string($decoded['error'])) {
+                $candidate = $decoded['error'];
+            } else if (isset($decoded['detail']) && is_string($decoded['detail'])) {
+                $candidate = $decoded['detail'];
+            } else if (isset($decoded['message']) && is_string($decoded['message'])) {
+                $candidate = $decoded['message'];
+            }
+        } else if (!str_starts_with(ltrim($trimmed), '<')) {
+            // Plain text error body (skip HTML error pages).
+            $candidate = $trimmed;
+        }
+
+        $candidate = trim(preg_replace('/\s+/', ' ', strip_tags($candidate)) ?? '');
+        if ($candidate === '') {
+            return '';
+        }
+
+        if (\core_text::strlen($candidate) > 240) {
+            $candidate = \core_text::substr($candidate, 0, 237) . '...';
+        }
+
+        return $candidate;
     }
 
     /**

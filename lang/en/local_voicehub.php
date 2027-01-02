@@ -30,6 +30,7 @@ $string['error:empty_audio'] = 'The recorded audio is empty.';
 $string['error:invalid_audio'] = 'The audio payload is invalid or corrupted.';
 $string['error:invalid_mimetype'] = 'Unsupported audio format: {$a}.';
 $string['error:invalid_provider_response'] = 'The transcription provider returned an unexpected response.';
+$string['error:no_speech'] = 'No speech was detected. Please try again.';
 $string['error:provider_http_error'] = 'The transcription provider returned HTTP status {$a}.';
 $string['error:provider_not_configured'] = 'No speech-to-text provider endpoint is configured in VoiceHub.';
 $string['error:provider_unreachable'] = 'Could not reach the transcription provider: {$a}';

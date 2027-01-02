@@ -21,7 +21,8 @@
  * @license     https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-import {transcribe} from 'local_voicehub/repository';
+import {getString} from 'core/str';
+import {transcribeBlob} from 'local_voicehub/repository';
 
 const PREFERRED_MIMETYPES = [
     'audio/webm;codecs=opus',
@@ -67,47 +68,47 @@ const selectSupportedMimeType = () => {
 };
 
 /**
- * Convert a Blob to a raw base64 string (without data URI prefix).
+ * Resolve a localised VoiceHub error string with a safe fallback.
  *
- * @param {Blob} blob Audio blob.
+ * @param {string} key Language string key in local_voicehub.
+ * @param {string} fallback Fallback message if string loading fails.
  * @return {Promise<string>}
  */
-const blobToBase64 = (blob) => new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-        const result = typeof reader.result === 'string' ? reader.result : '';
-        const commaIndex = result.indexOf(',');
-        resolve(commaIndex >= 0 ? result.slice(commaIndex + 1) : result);
-    };
-    reader.onerror = () => reject(new Error('Failed to read recorded audio.'));
-    reader.readAsDataURL(blob);
-});
+const getErrorMessage = (key, fallback) => {
+    return getString(key, 'local_voicehub').catch(() => fallback);
+};
 
 /**
  * Create a stateful recorder instance that captures audio and sends it to VoiceHub.
  *
  * @param {Object} [options={}] Configuration callbacks and limits.
  * @param {number} [options.maxDuration=60] Max recording duration in seconds.
+ * @param {number} [options.maxBytes=0] Optional client-side max audio size in bytes (0 disables check).
  * @param {string} [options.language=''] Optional language code hint.
  * @param {number} [options.contextid=0] Optional Moodle context ID.
+ * @param {string} [options.prompt=''] Optional prompt/context hint for the model.
  * @param {number} [options.silenceTimeout=0] Auto-stop after this many ms of silence (0 disables VAD).
  * @param {number} [options.silenceThreshold=0.015] RMS amplitude threshold (0..1) considered speech.
  * @param {Function} [options.onStart] Called when recording starts.
  * @param {Function} [options.onTranscribing] Called when recording stops and upload starts.
  * @param {Function} [options.onResult] Called with `{text, provider, language}` on success.
+ * @param {Function} [options.onNoSpeech] Optional callback when silence timeout expires without speech.
  * @param {Function} [options.onError] Called with an Error or exception object on failure.
  * @param {Function} [options.onEnd] Called when the recording/transcription lifecycle completes.
  * @return {Object} Recorder controller API.
  */
 export const createRecorder = ({
     maxDuration = 60,
+    maxBytes = 0,
     language = '',
     contextid = 0,
+    prompt = '',
     silenceTimeout = 0,
     silenceThreshold = 0.015,
     onStart = null,
     onTranscribing = null,
     onResult = null,
+    onNoSpeech = null,
     onError = null,
     onEnd = null,
 } = {}) => {
@@ -180,17 +181,43 @@ export const createRecorder = ({
         }
     };
 
+    const handleNoSpeechTimeout = async() => {
+        if (typeof onNoSpeech === 'function') {
+            cancel();
+            onNoSpeech();
+            return;
+        }
+        cancel();
+        if (typeof onError === 'function') {
+            const message = await getErrorMessage(
+                'error:no_speech',
+                'No speech was detected. Please try again.'
+            );
+            const err = new Error(message);
+            err.code = 'no_speech';
+            err.errorcode = 'error:no_speech';
+            onError(err);
+        }
+    };
+
     const startSilenceMonitor = () => {
         if (!silenceTimeout || silenceTimeout <= 0 || !mediaStream) {
             return;
         }
         const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-        if (typeof AudioContextClass !== 'function') {
+        if (!audioContext && typeof AudioContextClass !== 'function') {
             return;
         }
 
         try {
-            audioContext = new AudioContextClass();
+            if (!audioContext) {
+                audioContext = new AudioContextClass();
+            }
+            if (audioContext.state === 'suspended' && typeof audioContext.resume === 'function') {
+                audioContext.resume().catch(() => {
+                    // Ignore autoplay resume errors; fallback to maxDuration/manual stop.
+                });
+            }
             audioSource = audioContext.createMediaStreamSource(mediaStream);
             const analyser = audioContext.createAnalyser();
             analyser.fftSize = 1024;
@@ -221,7 +248,7 @@ export const createRecorder = ({
                     if (hasSpoken) {
                         stop();
                     } else {
-                        cancel();
+                        handleNoSpeechTimeout();
                     }
                 }
             }, SILENCE_POLL_INTERVAL);
@@ -245,9 +272,23 @@ export const createRecorder = ({
             return false;
         }
 
+        // Pre-create AudioContext synchronously during the user gesture so Safari/iOS
+        // does not leave it permanently suspended after awaiting getUserMedia().
+        if (silenceTimeout > 0) {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (typeof AudioContextClass === 'function') {
+                try {
+                    audioContext = new AudioContextClass();
+                } catch (e) {
+                    audioContext = null;
+                }
+            }
+        }
+
         try {
             mediaStream = await navigator.mediaDevices.getUserMedia({audio: true});
         } catch (err) {
+            stopSilenceMonitor();
             if (typeof onError === 'function') {
                 onError(err);
             }
@@ -260,6 +301,7 @@ export const createRecorder = ({
         try {
             mediaRecorder = new window.MediaRecorder(mediaStream, recorderOptions);
         } catch (err) {
+            stopSilenceMonitor();
             releaseStream();
             if (typeof onError === 'function') {
                 onError(err);
@@ -291,19 +333,34 @@ export const createRecorder = ({
                 return;
             }
 
+            const blob = new Blob(recordedChunks, {type: effectiveMime});
+            if (maxBytes > 0 && blob.size > maxBytes) {
+                if (typeof onError === 'function') {
+                    const message = await getErrorMessage(
+                        'error:audio_too_large',
+                        'The recorded audio exceeds the maximum allowed file size.'
+                    );
+                    const err = new Error(message);
+                    err.code = 'audio_too_large';
+                    err.errorcode = 'error:audio_too_large';
+                    onError(err);
+                }
+                finish();
+                return;
+            }
+
             state = 'transcribing';
             if (typeof onTranscribing === 'function') {
                 onTranscribing();
             }
 
             try {
-                const blob = new Blob(recordedChunks, {type: effectiveMime});
-                const base64 = await blobToBase64(blob);
-                const response = await transcribe({
-                    data: base64,
+                const response = await transcribeBlob({
+                    blob,
                     mimetype: effectiveMime,
                     language,
                     contextid,
+                    prompt,
                 });
                 if (typeof onResult === 'function') {
                     onResult(response);

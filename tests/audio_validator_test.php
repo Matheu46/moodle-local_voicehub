@@ -87,4 +87,57 @@ final class audio_validator_test extends \advanced_testcase {
         $this->assertSame('', audio_validator::normalise_language('invalid_12345'));
         $this->assertSame('', audio_validator::normalise_language(''));
     }
+
+    /**
+     * Test reading a valid uploaded audio file.
+     */
+    public function test_read_uploaded_file_valid(): void {
+        $dir = make_request_directory();
+        $path = $dir . '/sample.webm';
+        file_put_contents($path, 'raw-binary-audio');
+
+        $bytes = audio_validator::read_uploaded_file([
+            'tmp_name' => $path,
+            'error' => UPLOAD_ERR_OK,
+            'size' => 16,
+        ], 1024, false);
+
+        $this->assertSame('raw-binary-audio', $bytes);
+    }
+
+    /**
+     * Test reading an uploaded file that exceeds maxbytes throws error:audio_too_large.
+     */
+    public function test_read_uploaded_file_too_large(): void {
+        $dir = make_request_directory();
+        $path = $dir . '/large.webm';
+        file_put_contents($path, str_repeat('x', 100));
+
+        try {
+            audio_validator::read_uploaded_file([
+                'tmp_name' => $path,
+                'error' => UPLOAD_ERR_OK,
+                'size' => 100,
+            ], 50, false);
+            $this->fail('Expected moodle_exception for oversized file.');
+        } catch (moodle_exception $e) {
+            $this->assertSame('error:audio_too_large', $e->errorcode);
+        }
+    }
+
+    /**
+     * Test PHP UPLOAD_ERR_INI_SIZE maps to error:audio_too_large.
+     */
+    public function test_read_uploaded_file_ini_size_error(): void {
+        try {
+            audio_validator::read_uploaded_file([
+                'tmp_name' => '',
+                'error' => UPLOAD_ERR_INI_SIZE,
+                'size' => 0,
+            ], 1024, false);
+            $this->fail('Expected moodle_exception for UPLOAD_ERR_INI_SIZE.');
+        } catch (moodle_exception $e) {
+            $this->assertSame('error:audio_too_large', $e->errorcode);
+        }
+    }
 }

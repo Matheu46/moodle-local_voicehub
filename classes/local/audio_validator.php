@@ -117,6 +117,50 @@ class audio_validator {
     }
 
     /**
+     * Validate and read an uploaded audio file entry from $_FILES.
+     *
+     * Checks upload error codes and file size before reading bytes into memory.
+     *
+     * @param array $fileinfo Entry from $_FILES (keys: tmp_name, error, size).
+     * @param int $maxbytes Maximum allowed file size in bytes.
+     * @param bool $requireuploaded Whether to enforce is_uploaded_file() (set false in unit tests).
+     * @return string Raw binary audio content.
+     * @throws moodle_exception If upload failed, file is empty, or exceeds size limit.
+     */
+    public static function read_uploaded_file(array $fileinfo, int $maxbytes, bool $requireuploaded = true): string {
+        $error = (int) ($fileinfo['error'] ?? UPLOAD_ERR_NO_FILE);
+        if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE) {
+            throw new moodle_exception('error:audio_too_large', 'local_voicehub');
+        }
+        if ($error === UPLOAD_ERR_NO_FILE) {
+            throw new moodle_exception('error:empty_audio', 'local_voicehub');
+        }
+        if ($error !== UPLOAD_ERR_OK) {
+            throw new moodle_exception('error:invalid_audio', 'local_voicehub');
+        }
+
+        $tmpname = (string) ($fileinfo['tmp_name'] ?? '');
+        if ($tmpname === '' || !is_file($tmpname) || ($requireuploaded && !is_uploaded_file($tmpname))) {
+            throw new moodle_exception('error:invalid_audio', 'local_voicehub');
+        }
+
+        $filesize = filesize($tmpname);
+        if ($filesize === false || $filesize === 0) {
+            throw new moodle_exception('error:empty_audio', 'local_voicehub');
+        }
+        if ($filesize > $maxbytes) {
+            throw new moodle_exception('error:audio_too_large', 'local_voicehub');
+        }
+
+        $binary = file_get_contents($tmpname);
+        if ($binary === false || $binary === '') {
+            throw new moodle_exception('error:invalid_audio', 'local_voicehub');
+        }
+
+        return $binary;
+    }
+
+    /**
      * Normalise a language code to a short ISO-639-1 code suitable for STT providers.
      *
      * @param string $language Raw language code (e.g. "pt_br", "en-US", "pt").

@@ -140,4 +140,32 @@ final class audio_validator_test extends \advanced_testcase {
             $this->assertSame('error:audio_too_large', $e->errorcode);
         }
     }
+
+    /**
+     * Test container magic byte signature validation for all supported audio formats.
+     */
+    public function test_validate_signature_valid_formats(): void {
+        audio_validator::validate_signature("\x1A\x45\xDF\xA3rest", 'audio/webm');
+        audio_validator::validate_signature("OggS\x00\x02", 'audio/ogg');
+        audio_validator::validate_signature("RIFF\x24\x00\x00\x00WAVEfmt ", 'audio/wav');
+        audio_validator::validate_signature("RIFF\x24\x00\x00\x00WAVEfmt ", 'audio/x-wav');
+        audio_validator::validate_signature("fLaC\x00\x00\x00\x22", 'audio/flac');
+        audio_validator::validate_signature("\x00\x00\x00\x18ftypM4A ", 'audio/mp4');
+        audio_validator::validate_signature("\x00\x00\x00\x18ftypmp42", 'audio/x-m4a');
+        audio_validator::validate_signature("ID3\x04\x00", 'audio/mpeg');
+        audio_validator::validate_signature("\xFF\xFB\x90\x00", 'audio/mpeg');
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * Test spoofed payload (e.g. PHP script claiming audio/webm) is rejected.
+     */
+    public function test_validate_signature_rejects_spoofed_payload(): void {
+        try {
+            audio_validator::validate_signature('<?php echo "not audio";', 'audio/webm');
+            $this->fail('Expected moodle_exception for mismatched magic bytes.');
+        } catch (moodle_exception $e) {
+            $this->assertSame('error:invalid_audio', $e->errorcode);
+        }
+    }
 }

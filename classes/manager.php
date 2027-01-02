@@ -53,7 +53,11 @@ final class manager {
             return false;
         }
 
-        if (!self::get_stt_provider()->is_configured()) {
+        try {
+            if (!self::get_stt_provider()->is_configured()) {
+                return false;
+            }
+        } catch (moodle_exception) {
             return false;
         }
 
@@ -99,12 +103,13 @@ final class manager {
      * Instantiate the configured speech-to-text provider driver.
      *
      * @return stt_provider
+     * @throws moodle_exception If the configured provider identifier is unknown.
      */
     public static function get_stt_provider(): stt_provider {
-        $providername = (string) get_config('local_voicehub', 'stt_provider');
+        $providername = trim((string) get_config('local_voicehub', 'stt_provider'));
         return match ($providername) {
             openai_compatible_stt::NAME, '' => new openai_compatible_stt(),
-            default => new openai_compatible_stt(),
+            default => throw new moodle_exception('error:unknown_provider', 'local_voicehub', '', $providername),
         };
     }
 
@@ -147,6 +152,7 @@ final class manager {
         $limits = self::get_stt_limits();
         $normalised = audio_validator::validate_mimetype($request->mimetype);
         audio_validator::validate_binary($request->audiodata, $limits['maxbytes']);
+        audio_validator::validate_signature($request->audiodata, $normalised['mimetype']);
 
         $ratelimit = (int) get_config('local_voicehub', 'rate_limit_per_minute');
         rate_limiter::consume($targetuserid, 'stt', $ratelimit);

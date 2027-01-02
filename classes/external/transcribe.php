@@ -45,6 +45,7 @@ class transcribe extends external_api {
             'mimetype' => new external_value(PARAM_RAW_TRIMMED, 'Audio MIME type (e.g. audio/webm).'),
             'language' => new external_value(PARAM_ALPHANUMEXT, 'Optional language hint (e.g. pt, en).', VALUE_DEFAULT, ''),
             'contextid' => new external_value(PARAM_INT, 'Optional context ID for logging.', VALUE_DEFAULT, 0),
+            'prompt' => new external_value(PARAM_RAW_TRIMMED, 'Optional prompt or context hint for the model.', VALUE_DEFAULT, ''),
         ]);
     }
 
@@ -55,14 +56,22 @@ class transcribe extends external_api {
      * @param string $mimetype Audio MIME type.
      * @param string $language Optional ISO language hint.
      * @param int $contextid Optional context ID.
+     * @param string $prompt Optional prompt or context hint.
      * @return array{text: string, provider: string, language: string}
      */
-    public static function execute(string $data, string $mimetype, string $language = '', int $contextid = 0): array {
+    public static function execute(
+        string $data,
+        string $mimetype,
+        string $language = '',
+        int $contextid = 0,
+        string $prompt = '',
+    ): array {
         $params = self::validate_parameters(self::execute_parameters(), [
             'data' => $data,
             'mimetype' => $mimetype,
             'language' => $language,
             'contextid' => $contextid,
+            'prompt' => $prompt,
         ]);
 
         $targetcontext = $params['contextid'] > 0
@@ -89,6 +98,7 @@ class transcribe extends external_api {
             mimetype: $normalised['mimetype'],
             extension: $normalised['extension'],
             language: $params['language'],
+            prompt: $params['prompt'],
         );
 
         $result = manager::transcribe($request, $targetcontext);

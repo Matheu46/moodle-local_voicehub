@@ -25,6 +25,7 @@ use local_voicehub\dto\transcription_request;
 use local_voicehub\dto\transcription_result;
 use local_voicehub\external\get_status;
 use local_voicehub\external\transcribe;
+use local_voicehub\local\rate_limiter;
 use local_voicehub\privacy\provider as privacy_provider;
 use moodle_exception;
 use require_login_exception;
@@ -71,6 +72,8 @@ final class manager_and_external_test extends \advanced_testcase {
         $this->assertTrue($status['sttavailable']);
         $this->assertSame(90, $status['maxduration']);
         $this->assertSame(2097152, $status['maxbytes']);
+        $this->assertContains('audio/webm', $status['allowedmimetypes']);
+        $this->assertContains('audio/wav', $status['allowedmimetypes']);
 
         // Guest users cannot use VoiceHub.
         $this->setGuestUser();
@@ -98,7 +101,7 @@ final class manager_and_external_test extends \advanced_testcase {
         );
 
         $sink = $this->redirectEvents();
-        $request = new transcription_request('audio-bytes', 'audio/webm;codecs=opus', 'webm');
+        $request = new transcription_request("\x1A\x45\xDF\xA3audio-bytes", 'audio/webm;codecs=opus', 'webm');
 
         $result1 = manager::transcribe($request, null, null, $mockprovider);
         $this->assertSame('Transcribed note', $result1->text);
@@ -146,7 +149,7 @@ final class manager_and_external_test extends \advanced_testcase {
 
         $mockprovider = $this->createMock(stt_provider::class);
         $mockprovider->method('is_configured')->willReturn(true);
-        $request = new transcription_request('audio-bytes', 'audio/webm', 'webm');
+        $request = new transcription_request("\x1A\x45\xDF\xA3audio-bytes", 'audio/webm', 'webm');
 
         $this->expectException(required_capability_exception::class);
         manager::transcribe($request, $coursecontext, null, $mockprovider);
@@ -186,7 +189,7 @@ final class manager_and_external_test extends \advanced_testcase {
         $unconfigured = $this->createMock(stt_provider::class);
         $unconfigured->method('is_configured')->willReturn(false);
 
-        $request = new transcription_request('audio-bytes', 'audio/webm', 'webm');
+        $request = new transcription_request("\x1A\x45\xDF\xA3audio-bytes", 'audio/webm', 'webm');
 
         try {
             manager::transcribe($request, null, null, $unconfigured);
@@ -227,5 +230,86 @@ final class manager_and_external_test extends \advanced_testcase {
         $userlist = new userlist(context_system::instance(), 'local_voicehub');
         privacy_provider::get_users_in_context($userlist);
         $this->assertEmpty($userlist->get_userids());
+    }
+
+    /**
+     * Test unknown provider config fails explicitly in get_stt_provider and safely in is_stt_available.
+     */
+    public function test_unknown_provider_config(): void {
+        $this->resetAfterTest(true);
+
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        set_config('stt_enabled', 1, 'local_voicehub');
+        set_config('stt_provider', 'nonexistent_driver', 'local_voicehub');
+        set_config('stt_endpoint', 'https://stt.example.com/v1/audio/transcriptions', 'local_voicehub');
+
+        $this->assertFalse(manager::is_stt_available());
+
+        try {
+            manager::get_stt_provider();
+            $this->fail('Expected moodle_exception for unknown provider.');
+        } catch (moodle_exception $e) {
+            $this->assertSame('error:unknown_provider', $e->errorcode);
+        }
+    }
+
+    /**
+     * Test rate_limiter window rollover, unlimited mode, and user/action isolation.
+     */
+    public function test_rate_limiter_isolated(): void {
+        $this->resetAfterTest(true);
+
+        // Unlimited (0) never blocks.
+        rate_limiter::consume(101, 'stt', 0, 1700000000);
+        rate_limiter::consume(101, 'stt', 0, 1700000000);
+
+        // Limit of 1 in minute window A.
+        $minute1 = 1700000040;
+        $minute2 = $minute1 + 60;
+
+        rate_limiter::consume(202, 'stt', 1, $minute1);
+
+        // Different action bucket for same user is independent.
+        rate_limiter::consume(202, 'tts', 1, $minute1);
+
+        // Different user in same action bucket is independent.
+        rate_limiter::consume(203, 'stt', 1, $minute1);
+
+        // Second request in same minute for user 202 / stt must fail.
+        try {
+            rate_limiter::consume(202, 'stt', 1, $minute1);
+            $this->fail('Expected rate limit exception.');
+        } catch (moodle_exception $e) {
+            $this->assertSame('error:rate_limit_exceeded', $e->errorcode);
+        }
+
+        // Next minute window resets quota.
+        rate_limiter::consume(202, 'stt', 1, $minute2);
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * Test external transcribe rejects invalid signature and guest users.
+     */
+    public function test_external_transcribe_validation(): void {
+        $this->resetAfterTest(true);
+
+        $user = $this->getDataGenerator()->create_user();
+        set_config('stt_enabled', 1, 'local_voicehub');
+        set_config('stt_endpoint', 'https://stt.example.com/v1/audio/transcriptions', 'local_voicehub');
+
+        $this->setUser($user);
+        try {
+            transcribe::execute(base64_encode('plain-text-not-webm'), 'audio/webm', 'pt', 0, 'Moodle');
+            $this->fail('Expected moodle_exception for invalid audio signature.');
+        } catch (moodle_exception $e) {
+            $this->assertSame('error:invalid_audio', $e->errorcode);
+        }
+
+        $this->setGuestUser();
+        $this->expectException(require_login_exception::class);
+        transcribe::execute(base64_encode("\x1A\x45\xDF\xA3audio"), 'audio/webm');
     }
 }

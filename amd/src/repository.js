@@ -32,9 +32,10 @@ import Config from 'core/config';
  * @param {string} params.mimetype Audio MIME type.
  * @param {string} [params.language=''] Optional language code hint.
  * @param {number} [params.contextid=0] Optional Moodle context ID.
+ * @param {string} [params.prompt=''] Optional prompt/context hint.
  * @return {Promise<{text: string, provider: string, language: string}>}
  */
-export const transcribe = ({data, mimetype, language = '', contextid = 0}) => {
+export const transcribe = ({data, mimetype, language = '', contextid = 0, prompt = ''}) => {
     return Ajax.call([{
         methodname: 'local_voicehub_transcribe',
         args: {
@@ -42,6 +43,7 @@ export const transcribe = ({data, mimetype, language = '', contextid = 0}) => {
             mimetype,
             language,
             contextid,
+            prompt,
         },
     }])[0];
 };

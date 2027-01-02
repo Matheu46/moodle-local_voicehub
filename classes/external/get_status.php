@@ -20,6 +20,7 @@ use context;
 use context_system;
 use core_external\external_api;
 use core_external\external_function_parameters;
+use core_external\external_multiple_structure;
 use core_external\external_single_structure;
 use core_external\external_value;
 use local_voicehub\manager;
@@ -67,6 +68,7 @@ class get_status extends external_api {
             'sttavailable' => $available,
             'maxduration' => $limits['maxduration'],
             'maxbytes' => $limits['maxbytes'],
+            'allowedmimetypes' => $limits['allowedmimetypes'],
         ];
     }
 
@@ -80,6 +82,10 @@ class get_status extends external_api {
             'sttavailable' => new external_value(PARAM_BOOL, 'Whether STT is available for the current user.'),
             'maxduration' => new external_value(PARAM_INT, 'Maximum recording duration in seconds.'),
             'maxbytes' => new external_value(PARAM_INT, 'Maximum audio payload size in bytes.'),
+            'allowedmimetypes' => new external_multiple_structure(
+                new external_value(PARAM_RAW_TRIMMED, 'Allowed audio MIME type.'),
+                'List of supported audio MIME types.'
+            ),
         ]);
     }
 }

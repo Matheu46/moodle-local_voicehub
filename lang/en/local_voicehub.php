@@ -37,6 +37,7 @@ $string['error:provider_unreachable'] = 'Could not reach the transcription provi
 $string['error:rate_limit_exceeded'] = 'Too many transcription requests. Please wait a moment and try again.';
 $string['error:stt_disabled'] = 'VoiceHub speech-to-text is currently disabled.';
 $string['error:transcription_failed'] = 'Audio transcription failed. Please try again.';
+$string['error:unknown_provider'] = 'Unknown speech-to-text provider: {$a}.';
 $string['event:audio_transcribed'] = 'Audio transcribed via VoiceHub';
 $string['pluginname'] = 'VoiceHub';
 $string['privacy:metadata:stt_provider'] = 'Audio clips recorded by the user are forwarded to the speech-to-text endpoint configured by the site administrator for transcription. VoiceHub does not store audio files or transcripts in Moodle.';

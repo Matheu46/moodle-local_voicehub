@@ -117,6 +117,35 @@ class audio_validator {
     }
 
     /**
+     * Verify that binary audio content starts with the expected container magic bytes.
+     *
+     * Helps reject spoofed uploads (e.g. text/HTML/scripts masquerading as audio).
+     *
+     * @param string $binary Raw binary audio data.
+     * @param string $mimetype Normalised MIME type (from validate_mimetype()).
+     * @throws moodle_exception If the binary header does not match the declared MIME type.
+     */
+    public static function validate_signature(string $binary, string $mimetype): void {
+        $len = strlen($binary);
+        $valid = match ($mimetype) {
+            'audio/webm' => $len >= 4 && str_starts_with($binary, "\x1A\x45\xDF\xA3"),
+            'audio/ogg' => $len >= 4 && str_starts_with($binary, 'OggS'),
+            'audio/wav', 'audio/x-wav' => $len >= 12
+                && str_starts_with($binary, 'RIFF')
+                && substr($binary, 8, 4) === 'WAVE',
+            'audio/flac' => $len >= 4 && str_starts_with($binary, 'fLaC'),
+            'audio/mp4', 'audio/x-m4a' => $len >= 8 && substr($binary, 4, 4) === 'ftyp',
+            'audio/mpeg' => ($len >= 3 && str_starts_with($binary, 'ID3'))
+                || ($len >= 2 && ord($binary[0]) === 0xFF && (ord($binary[1]) & 0xE0) === 0xE0),
+            default => false,
+        };
+
+        if (!$valid) {
+            throw new moodle_exception('error:invalid_audio', 'local_voicehub');
+        }
+    }
+
+    /**
      * Validate and read an uploaded audio file entry from $_FILES.
      *
      * Checks upload error codes and file size before reading bytes into memory.
